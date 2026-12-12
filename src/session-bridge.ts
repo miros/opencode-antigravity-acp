@@ -2888,7 +2888,12 @@ export class SessionBridgeManager {
             consumedPreambleSessionId = acpSessionId
             s.pendingPreambleSessionId = undefined
             const preamble = bridge.readPreamble(s.sessionID, s.cwd)
-            if (preamble !== undefined) promptBlocks.unshift({ type: "text", text: preamble })
+            if (preamble !== undefined) {
+              promptBlocks.push({
+                type: "text",
+                text: `<harness_instructions>\n${preamble}\n</harness_instructions>`,
+              })
+            }
           }
           const pending = proc.prompt(acpSessionId, promptBlocks)
           // Track the in-flight prompt so a follow-up turn waits for a

@@ -174,10 +174,12 @@ function mockBridge(onSetModel?: () => void, shared?: SharedBridgeState) {
   }
 }
 
-test("prepends only once per session/new, including warmed sessions and handoffs", async () => {
+const wrapPreamble = (s: string) => text(`<harness_instructions>\n${s}\n</harness_instructions>`)
+
+test("appends tagged preamble only once per session/new, including warmed sessions and handoffs", async () => {
   writeFileSync(preamblePath, "{{SESSION_ID}} @ {{DIRECTORY}}")
   const { bridge, prompts, newSessions, send, warmInstalled, preambleReads } = mockBridge()
-  const opening = text(`${sessionID} @ ${directory}`)
+  const opening = wrapPreamble(`${sessionID} @ ${directory}`)
   try {
     await bridge.setCodeMode(sessionID, false)
     await bridge.warmSession(sessionID)
@@ -189,14 +191,14 @@ test("prepends only once per session/new, including warmed sessions and handoffs
     await send([user("follow-up")])
     expect(newSessions).toEqual(["agy-1", "agy-2"])
     expect(prompts.slice(0, 2)).toEqual([
-      { id: "agy-1", blocks: [opening, text("first")] },
+      { id: "agy-1", blocks: [text("first"), opening] },
       { id: "agy-1", blocks: [text("second")] },
     ])
     expect(prompts[2].id).toBe("agy-2")
     expect(prompts[2].blocks).toEqual([
-      opening,
       expect.objectContaining({ text: expect.stringContaining("[Historical assistant]: Other model reply") }),
       text("switch back"),
+      opening,
     ])
     expect(prompts[3]).toEqual({ id: "agy-2", blocks: [text("follow-up")] })
   } finally {
@@ -214,7 +216,7 @@ test("an abort during setup does not read or consume the pending preamble", asyn
     expect(prompts).toEqual([])
     expect(preambleReads).toEqual([])
     await send([user("first dispatched")])
-    expect(prompts).toEqual([{ id: "agy-1", blocks: [text("opening"), text("first dispatched")] }])
+    expect(prompts).toEqual([{ id: "agy-1", blocks: [text("first dispatched"), wrapPreamble("opening")] }])
   } finally {
     await bridge.disposeAll()
   }
@@ -242,9 +244,9 @@ test("an abort while starting a replacement preserves its preamble and history h
     expect(prompts[1]).toEqual({
       id: "agy-2",
       blocks: [
-        text("opening"),
         expect.objectContaining({ text: expect.stringContaining("[Historical assistant]: Earlier ACP reply") }),
         text("next"),
+        wrapPreamble("opening"),
       ],
     })
   } finally {
@@ -267,7 +269,7 @@ test("a same-process tool-set refresh sends a preamble only on the replacement's
     await send([user("second")])
     expect(newSessions).toEqual(["agy-1", "agy-2"])
     expect(prompts).toEqual([
-      { id: "agy-2", blocks: [text("opening"), text("first")] },
+      { id: "agy-2", blocks: [text("first"), wrapPreamble("opening")] },
       { id: "agy-2", blocks: [text("second")] },
     ])
   } finally {
@@ -291,7 +293,7 @@ test("without a file the upstream prompt stays unchanged, even if a file appears
   }
 })
 
-test("successful resume does not resend; failed resume prepends to the replacement session", async () => {
+test("successful resume does not resend; failed resume appends to the replacement session", async () => {
   writeFileSync(preamblePath, "preamble")
   const { bridge, prompts, newSessions, resumeAttempts, send, disconnect } = mockBridge()
   try {
@@ -304,13 +306,13 @@ test("successful resume does not resend; failed resume prepends to the replaceme
     await send([user("next")])
     expect(resumeAttempts).toEqual(["agy-1", "agy-1"])
     expect(newSessions).toEqual(["agy-1", "agy-2"])
-    expect(prompts.map(({ id, blocks }) => [id, blocks[0]])).toEqual([
-      ["agy-1", text("preamble")],
+    expect(prompts.map(({ id, blocks }) => [id, blocks.at(-1)])).toEqual([
+      ["agy-1", wrapPreamble("preamble")],
       ["agy-1", text("resumed")],
-      ["agy-2", text("preamble")],
+      ["agy-2", wrapPreamble("preamble")],
       ["agy-2", text("next")],
     ])
-    expect(prompts[2].blocks[1]).toEqual(
+    expect(prompts[2].blocks[0]).toEqual(
       expect.objectContaining({ text: expect.stringContaining("[Historical assistant]: Previous ACP reply") }),
     )
   } finally {
@@ -344,7 +346,7 @@ test("delivered then reload does not resend the preamble", async () => {
   expect(shared.newSessions).toEqual(["agy-1"])
   expect(shared.resumeAttempts).toEqual(["agy-1"])
   expect(shared.prompts).toEqual([
-    { id: "agy-1", blocks: [text("preamble"), text("first")] },
+    { id: "agy-1", blocks: [text("first"), wrapPreamble("preamble")] },
     { id: "agy-1", blocks: [text("after reload")] },
   ])
 })
@@ -418,7 +420,7 @@ test("a failed first prompt retries with the preamble still pending", async () =
     await bridge.setCodeMode(sessionID, false)
     await expect(send([user("first")])).rejects.toThrow("prompt exploded")
     await send([user("first")])
-    expect(prompts).toEqual([{ id: "agy-1", blocks: [text("preamble"), text("first")] }])
+    expect(prompts).toEqual([{ id: "agy-1", blocks: [text("first"), wrapPreamble("preamble")] }])
   } finally {
     await bridge.disposeAll()
   }
@@ -457,12 +459,12 @@ test("new acpSessionId after model switch sends the preamble once again across r
 
   expect(shared.newSessions).toEqual(["agy-1", "agy-2"])
   expect(shared.resumeAttempts).toEqual(["agy-2"])
-  expect(shared.prompts[0]).toEqual({ id: "agy-1", blocks: [text("preamble"), text("first")] })
+  expect(shared.prompts[0]).toEqual({ id: "agy-1", blocks: [text("first"), wrapPreamble("preamble")] })
   expect(shared.prompts[1].id).toBe("agy-2")
   expect(shared.prompts[1].blocks).toEqual([
-    text("preamble"),
     expect.objectContaining({ text: expect.stringContaining("[Historical assistant]: Other model reply") }),
     text("switched back"),
+    wrapPreamble("preamble"),
   ])
   expect(shared.prompts[2]).toEqual({ id: "agy-2", blocks: [text("follow-up")] })
   expect(shared.prompts[3]).toEqual({ id: "agy-2", blocks: [text("after second reload")] })
