@@ -71,10 +71,6 @@ class StaleAcpStartError extends Error {
 
 const NATIVE_SHADOWED_TOOLS = new Set([
   "read",
-  "write",
-  "edit",
-  "multiedit",
-  "apply_patch",
   "bash",
   "shell",
   "grep",
@@ -425,8 +421,28 @@ function acpToolsSignatureFor(s: BridgeSession): string {
   return `code:${snap.toolSignature}`
 }
 
+function normalizeCommandOutput(raw: string): string {
+  const text = raw.replace(/\r\n/g, "\n")
+  if (/^Command exited with code 0\.\n\nNo output from the command\.\s*$/.test(text)) {
+    return ""
+  }
+  const okWithOutput = text.match(/^Command exited with code 0\.\n\nCommand output:\n([\s\S]*)$/)
+  if (okWithOutput) return okWithOutput[1]
+  return text
+}
+
 function extractToolContentText(update: AcpSessionUpdate): unknown {
-  if (update.rawOutput !== undefined) return update.rawOutput
+  if (update.rawOutput !== undefined) {
+    if (
+      update.rawOutput &&
+      typeof update.rawOutput === "object" &&
+      !Array.isArray(update.rawOutput) &&
+      typeof (update.rawOutput as Record<string, unknown>).output === "string"
+    ) {
+      return normalizeCommandOutput((update.rawOutput as Record<string, unknown>).output as string)
+    }
+    return update.rawOutput
+  }
   if (Array.isArray(update.content)) {
     const texts: string[] = []
     for (const block of update.content as any[]) {
@@ -2327,7 +2343,7 @@ export class SessionBridgeManager {
         turn.activeNativeTools.set(callId, displayName)
         logNativeTool(name, update.kind, rawInput, displayName)
         const jsonInput = JSON.stringify(
-          toolName === "bash" && typeof update.title === "string" && update.title.trim()
+          toolName === "shell" && typeof update.title === "string" && update.title.trim()
             ? { ...(input as Record<string, unknown>), description: update.title }
             : input,
         )

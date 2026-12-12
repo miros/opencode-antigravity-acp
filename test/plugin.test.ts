@@ -283,8 +283,8 @@ describe("SessionBridgeManager native ACP tool results", () => {
 
     const calls = parts.filter((p) => p.type === "tool-call")
     expect(calls.map((p) => [p.toolCallId, p.toolName, JSON.parse(p.input), p.providerExecuted])).toEqual([
-      ["read", "read", { filePath: "/repo/a" }, true],
-      ["run", "bash", { description: "Print directory", command: "pwd" }, true],
+      ["read", "read", { path: "/repo/a" }, true],
+      ["run", "shell", { description: "Print directory", command: "pwd" }, true],
     ])
     expect(calls.every((p) => p.providerMetadata?.["antigravity-acp"]?.acp === true)).toBe(true)
     expect(parts.filter((p) => p.type === "tool-input-start").every(
@@ -293,7 +293,7 @@ describe("SessionBridgeManager native ACP tool results", () => {
     const results = parts.filter((p) => p.type === "tool-result")
     expect(results.map((p) => [p.toolCallId, p.toolName, p.result, p.isError])).toEqual([
       ["read", "read", "file text", false],
-      ["run", "bash", "command failed", true],
+      ["run", "shell", "command failed", true],
     ])
   })
 
@@ -414,7 +414,7 @@ describe("SessionBridgeManager native ACP tool results", () => {
       const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n")
       expect(lines.map((line) => JSON.parse(line))).toEqual([
         { name: "diagnostic_tool", kind: "other", rawInput: { ...rawInput, sample: "x ".repeat(150) }, mappedTo: "acp_diagnostic_tool" },
-        { name: "diagnostic_tool", kind: "execute", rawInput: { CommandLine: "pwd" }, mappedTo: "bash" },
+        { name: "diagnostic_tool", kind: "execute", rawInput: { CommandLine: "pwd" }, mappedTo: "shell" },
       ])
       expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     } finally {
@@ -453,11 +453,50 @@ describe("SessionBridgeManager native ACP tool results", () => {
     expect(results).toHaveLength(1)
     expect(results[0]).toMatchObject({
       toolCallId: "run",
-      toolName: "bash",
+      toolName: "shell",
       result: { status: "unknown" },
       isError: true,
     })
     expect(parts.at(-1)?.finishReason?.unified).toBe("stop")
+  })
+
+  test("unwraps command rawOutput objects into plain trimmed output strings", async () => {
+    const parts = await streamToolUpdates([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "ok",
+        name: "run_command",
+        kind: "execute",
+        status: "completed",
+        rawInput: { CommandLine: "ls" },
+        rawOutput: { output: "Command exited with code 0.\r\n\r\nCommand output:\r\na.ts\r\nb.ts\r\n", exit_code: 0 },
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "empty",
+        name: "run_command",
+        kind: "execute",
+        status: "completed",
+        rawInput: { CommandLine: "true" },
+        rawOutput: { output: "Command exited with code 0.\n\nNo output from the command.", exit_code: 0 },
+      },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "fail",
+        name: "run_command",
+        kind: "execute",
+        status: "completed",
+        rawInput: { CommandLine: "false" },
+        rawOutput: { output: "Command exited with code 1.\r\n\r\nCommand output:\r\nboom\r\n", exit_code: 1 },
+      },
+    ])
+
+    const results = parts.filter((p) => p.type === "tool-result")
+    expect(results.map((p) => [p.toolCallId, p.toolName, p.result])).toEqual([
+      ["ok", "shell", "a.ts\nb.ts\n"],
+      ["empty", "shell", ""],
+      ["fail", "shell", "Command exited with code 1.\n\nCommand output:\nboom\n"],
+    ])
   })
 
   test("uses the result when the initial tool call already reports a terminal status", async () => {
@@ -546,7 +585,7 @@ describe("SessionBridgeManager lifecycle & cached discovery", () => {
     expect(midTurnParts.some((p) => p.type === "error")).toBe(false)
     expect(midTurnParts.find((p) => p.type === "tool-result")).toMatchObject({
       toolCallId: "native-1",
-      toolName: "bash",
+      toolName: "shell",
       result: { status: "unknown" },
       isError: true,
     })

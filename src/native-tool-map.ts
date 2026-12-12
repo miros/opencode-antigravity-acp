@@ -18,7 +18,7 @@ interface ToolMapping {
 // Named tools take precedence over kind fallbacks. The first matching kind wins.
 const toolMappings: readonly ToolMapping[] = [
   {
-    names: ["run_command", "execute"], kind: "execute", toolName: "bash",
+    names: ["run_command", "execute"], kind: "execute", toolName: "shell",
     fields: {
       // WaitMsBeforeAsync is an agy execution option, not a card field.
       command: { aliases: ["CommandLine", "command", "cmd", "commandLine"], required: true },
@@ -29,23 +29,23 @@ const toolMappings: readonly ToolMapping[] = [
   {
     names: ["read_file", "view_file"], kind: "read", toolName: "read",
     fields: {
-      filePath: { aliases: ["AbsolutePath", "TargetFile", "path", "file", "filePath"], required: true },
+      path: { aliases: ["AbsolutePath", "TargetFile", "path", "file", "filePath"], required: true },
       offset: { aliases: ["StartLine"], number: true },
       limit: { aliases: ["EndLine"], number: true, differenceFrom: "offset" },
     },
   },
   {
-    names: ["write_to_file"], kind: "edit", kindRequiresField: "content", toolName: "write",
+    names: ["write_file", "write_to_file"], kind: "edit", kindRequiresField: "content", toolName: "write",
     fields: {
       content: { aliases: ["CodeContent", "content"], required: true },
-      filePath: { aliases: ["TargetFile", "path"], required: true },
+      path: { aliases: ["TargetFile", "path", "filePath"], required: true },
     },
   },
   {
     names: ["edit_file", "replace_file_content", "multi_replace_file_content"], kind: "edit", toolName: "edit",
-    firstChunk: ["ReplacementChunks", "chunks"],
+    firstChunk: ["Edits", "ReplacementChunks", "chunks"],
     fields: {
-      filePath: { aliases: ["TargetFile", "path"], required: true },
+      path: { aliases: ["TargetFile", "path", "filePath"], required: true },
       oldString: { aliases: ["TargetContent", "old_string", "Target"], fromChunk: true, required: true },
       newString: { aliases: ["ReplacementContent", "new_string", "Replacement"], fromChunk: true, required: true },
     },
@@ -127,8 +127,8 @@ export function mapNativeTool(name: string, kind: string | undefined, rawInput: 
     else if (spec.required) return legacy
   }
 
-  if (mapping.toolName === "bash" && typeof input.command === "string" && input.description === undefined) {
-    // OpenCode's bash schema requires `description`: fall back to a short command excerpt.
+  if (mapping.toolName === "shell" && typeof input.command === "string" && input.description === undefined) {
+    // OpenCode's shell schema uses `description`: fall back to a short command excerpt.
     input.description = input.command.length > 120 ? `${input.command.slice(0, 117)}...` : input.command
   }
 

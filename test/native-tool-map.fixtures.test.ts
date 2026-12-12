@@ -13,10 +13,10 @@ afterEach(() => {
   else process.env.ANTIGRAVITY_ACP_NATIVE_TOOLS = previousNativeTools
 })
 
-test("real captured run_command maps to bash", () => {
+test("real captured run_command maps to shell", () => {
   const raw = { CommandLine: "echo hello-from-gemini && pwd", WaitMsBeforeAsync: 5000, toolSummary: "Run echo and pwd" }
   expect(mapNativeTool("run_command", "execute", raw)).toEqual({
-    toolName: "bash",
+    toolName: "shell",
     input: { command: "echo hello-from-gemini && pwd", description: "Run echo and pwd" },
   })
 })
@@ -25,7 +25,7 @@ test("real captured read_file maps to read", () => {
   const raw = { Path: "/tmp/x/hello.txt" }
   expect(mapNativeTool("read_file", "read", raw)).toEqual({
     toolName: "read",
-    input: { filePath: "/tmp/x/hello.txt" },
+    input: { path: "/tmp/x/hello.txt" },
   })
 })
 
@@ -33,7 +33,26 @@ test("real captured edit_file maps to edit", () => {
   const raw = { Path: "/tmp/x/hello.txt", Target: "foo", Replacement: "bar" }
   expect(mapNativeTool("edit_file", "edit", raw)).toEqual({
     toolName: "edit",
-    input: { filePath: "/tmp/x/hello.txt", oldString: "foo", newString: "bar" },
+    input: { path: "/tmp/x/hello.txt", oldString: "foo", newString: "bar" },
+  })
+})
+
+test("real captured write_file maps to write", () => {
+  const raw = { Path: "/tmp/x/hello.txt", Content: "hello" }
+  expect(mapNativeTool("write_file", "edit", raw)).toEqual({
+    toolName: "write",
+    input: { path: "/tmp/x/hello.txt", content: "hello" },
+  })
+})
+
+test("real captured edit_file with Edits array maps to edit", () => {
+  const raw = {
+    Path: "/tmp/x/hello.txt",
+    Edits: [{ Target: "foo", Replacement: "bar" }],
+  }
+  expect(mapNativeTool("edit_file", "edit", raw)).toEqual({
+    toolName: "edit",
+    input: { path: "/tmp/x/hello.txt", oldString: "foo", newString: "bar" },
   })
 })
 
