@@ -3401,6 +3401,47 @@ describe("Auxiliary session hooks, fallback title, parameterized data: URIs", ()
     })
   })
 
+  test("title: unwraps OpenCode's first-message prompt wrapper and <message> tags", async () => {
+    await withPluginHooks(async (regs) => {
+      const scoped = regs.find((r) => r.name === "title" && r.opts?.providerID === ACP_PROVIDER_ID)!
+
+      const wrapped: any = {
+        sessionID: "ses-wrap-1",
+        model: { providerID: ACP_PROVIDER_ID },
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: "Here is the first message of the conversation:\n<message>\ncommit everything\n</message>",
+              },
+            ],
+          },
+        ],
+      }
+      await Effect.runPromise(scoped.fn(wrapped))
+      expect(wrapped.result).toBe("commit everything")
+
+      const split: any = {
+        sessionID: "ses-wrap-2",
+        model: { providerID: ACP_PROVIDER_ID },
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "text", text: "Here is the first message of the conversation:" }],
+          },
+          {
+            role: "user",
+            content: [{ type: "text", text: "<message>fix session titles</message>" }],
+          },
+        ],
+      }
+      await Effect.runPromise(scoped.fn(split))
+      expect(split.result).toBe("fix session titles")
+    })
+  })
+
   test("title: an image- or file-only first user message gets a local 'Attachment' title", async () => {
     await withPluginHooks(async (regs) => {
       const scoped = regs.find((r) => r.name === "title" && r.opts?.providerID === ACP_PROVIDER_ID)!
@@ -3515,6 +3556,34 @@ describe("Auxiliary session hooks, fallback title, parameterized data: URIs", ()
         expect(applied).toEqual([...expected])
         await bridge.disposeAll()
       }
+    })
+
+    test("replaces a locally recorded fallback title once, but never a user-renamed title", async () => {
+      let current = "commit everything"
+      const { bridge, applied, runTurn, settled } = makeTitleBridge({
+        currentTitle: () => current,
+        updates: ["Commit dotfiles changes", "Later Title"],
+        updateImpl: (title) =>
+          Effect.sync(() => {
+            current = title
+          }),
+      })
+      bridge.recordFallbackTitle("ses-title-fallback", "commit everything")
+      await runTurn("ses-title-fallback")
+      await settled("ses-title-fallback")
+      expect(applied).toEqual(["Commit dotfiles changes"])
+
+      await runTurn("ses-title-fallback")
+      await settled("ses-title-fallback")
+      expect(applied).toEqual(["Commit dotfiles changes"])
+      await bridge.disposeAll()
+
+      const renamed = makeTitleBridge({ currentTitle: () => "User renamed it", updates: ["Agy Title"] })
+      renamed.bridge.recordFallbackTitle("ses-title-renamed", "commit everything")
+      await renamed.runTurn("ses-title-renamed")
+      await renamed.settled("ses-title-renamed")
+      expect(renamed.applied).toEqual([])
+      await renamed.bridge.disposeAll()
     })
 
     test("a failed title update is retried by the next identical suggestion", async () => {

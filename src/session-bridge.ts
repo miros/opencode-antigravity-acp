@@ -153,6 +153,7 @@ interface BridgeSession {
   lastModeApplied?: AcpMode
   lastError: string | null
   lastTitleSent?: string
+  fallbackTitle?: string
   /** A title lookup/update is running: later suggestions are dropped so they cannot race it. */
   titleUpdating?: boolean
   contextSnapshot?: SessionContextSnapshot
@@ -730,6 +731,10 @@ export class SessionBridgeManager {
       this.sessions.set(sessionID, s)
     }
     return s
+  }
+
+  recordFallbackTitle(sessionID: string, title: string): void {
+    this.getOrCreateSession(sessionID).fallbackTitle = title
   }
 
   updateContextSnapshot(
@@ -2170,19 +2175,24 @@ export class SessionBridgeManager {
     if (kind === "session_info_update" && typeof update.title === "string" && update.title.trim()) {
       const title = update.title.trim()
       if (s.lastTitleSent !== title && !s.titleUpdating) {
-        // Only replace OpenCode's placeholder title, never one the user set, and remember the
-        // suggestion only once the update succeeded so a failed update can be retried.
+        // Only replace OpenCode's placeholder title or our own local fallback title, never one the user set,
+        // and remember the suggestion only once the update succeeded so a failed update can be retried.
         s.titleUpdating = true
         Effect.runFork(
           Effect.suspend(() => this.ctx.session.get({ sessionID: s.sessionID as any })).pipe(
             Effect.flatMap((info) => {
-              if (!info || typeof info !== "object" || !isDefaultSessionTitle((info as any).title)) {
+              const current = info && typeof info === "object" ? (info as any).title : undefined
+              const replaceable =
+                isDefaultSessionTitle(current) ||
+                (s.fallbackTitle !== undefined && current === s.fallbackTitle)
+              if (!info || typeof info !== "object" || !replaceable) {
                 return Effect.void
               }
               return this.ctx.session.update({ sessionID: s.sessionID as any, title }).pipe(
                 Effect.tap(() =>
                   Effect.sync(() => {
                     s.lastTitleSent = title
+                    s.fallbackTitle = undefined
                   }),
                 ),
               )

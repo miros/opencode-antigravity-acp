@@ -42,16 +42,35 @@ function buildModelEntries(models: readonly AcpDiscoveredModel[], bridgeGenerati
   }))
 }
 
+const TITLE_PROMPT_PREFIX_RE = /^Here is the first message of the conversation:\s*/i
+const TITLE_MESSAGE_TAG_RE = /<message>([\s\S]*?)<\/message>/i
+
+function unwrapTitlePromptText(raw: string): string {
+  let text = raw.trim()
+  const hadPrefix = TITLE_PROMPT_PREFIX_RE.test(text)
+  if (hadPrefix) {
+    text = text.replace(TITLE_PROMPT_PREFIX_RE, "").trim()
+  }
+  if (hadPrefix || /^<message>/i.test(text)) {
+    const tagged = TITLE_MESSAGE_TAG_RE.exec(text)
+    if (tagged) {
+      text = tagged[1]
+    } else {
+      text = text.replace(/^<message>\s*/i, "").replace(/\s*<\/message>$/i, "")
+    }
+  }
+  return text.replace(/\s+/g, " ").trim()
+}
+
 function summarizeTitleFromMessages(messages: readonly any[]): string | undefined {
   let hasNonTextUserPart = false
   for (const msg of messages) {
     if (msg?.role !== "user" || !Array.isArray(msg.content)) continue
-    const text = msg.content
+    const raw = msg.content
       .filter((p: any) => p?.type === "text" && typeof p.text === "string")
       .map((p: any) => p.text)
       .join(" ")
-      .replace(/\s+/g, " ")
-      .trim()
+    const text = unwrapTitlePromptText(raw)
     if (text) return text.length > 60 ? `${text.slice(0, 57)}...` : text
     if (msg.content.some((p: any) => p?.type !== "text")) hasNonTextUserPart = true
   }
@@ -176,7 +195,12 @@ export default Plugin.define({
           Effect.sync(() => {
             if (input.result) return
             const derived = summarizeTitleFromMessages(input.messages as any[])
-            if (derived) input.result = derived
+            if (derived) {
+              input.result = derived
+              if (typeof input.sessionID === "string" && input.sessionID) {
+                bridge.recordFallbackTitle(input.sessionID, derived)
+              }
+            }
           }),
         { providerID: ACP_PROVIDER_ID as any },
       )
