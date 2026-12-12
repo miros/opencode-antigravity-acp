@@ -874,6 +874,20 @@ describe("History sanitizer & cross-model context handoff", () => {
     expect(resolveAcpAuthMethod({} as any)).toBe("oauth-personal")
   })
 
+  test("relays shell and bash tools instead of shadowing them", () => {
+    const bridge = new SessionBridgeManager(makeMockCtx(), "/tmp/acp-test-dir")
+    bridge.updateContextSnapshot("shell-relay-sess", {
+      systemText: "",
+      agent: "build",
+      tools: {
+        read: { description: "read", input: { type: "object" } },
+        shell: { description: "shell", input: { type: "object" } },
+        bash: { description: "bash", input: { type: "object" } },
+      },
+    })
+    expect(bridge.getState("shell-relay-sess").relayedToolCount).toBe(2)
+  })
+
   test("thin-mode bridge defaults to Code Mode and hands off non-ACP history without a thread lock", async () => {
     const bridge = new SessionBridgeManager(makeMockCtx(), "/tmp/acp-test-dir")
     const initial = bridge.getState("thin-sess")

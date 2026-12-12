@@ -71,8 +71,6 @@ class StaleAcpStartError extends Error {
 
 const NATIVE_SHADOWED_TOOLS = new Set([
   "read",
-  "bash",
-  "shell",
   "grep",
   "glob",
   "ls",
