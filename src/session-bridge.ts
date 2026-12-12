@@ -336,7 +336,7 @@ function buildUsage(
     activeContextUsed > 0
       ? activeContextUsed
       : undefined
-  const inputTotal = rawInput ?? derivedInputFromTotal ?? fallbackContext
+  const inputTotal = fallbackContext ?? rawInput ?? derivedInputFromTotal
   const cacheRead =
     rawCacheRead !== undefined && inputTotal !== undefined
       ? Math.min(rawCacheRead, inputTotal)
@@ -440,6 +440,12 @@ function extractToolContentText(update: AcpSessionUpdate): unknown {
     if (texts.length > 0) return texts.join("\n")
   }
   return { status: update.status ?? "completed", title: update.title }
+}
+
+function isRelayedOcTool(update: any): boolean {
+  const name = String(update?.name ?? update?.kind ?? "")
+  const input = update?.rawInput ?? update?.args
+  return name.startsWith("mcp_oc_") || input?.ServerName === "oc" || /\boc[:/]/.test(String(update?.title ?? ""))
 }
 
 export class SessionBridgeManager {
@@ -1776,7 +1782,7 @@ export class SessionBridgeManager {
 
     const toolName = String(params.toolCall?.name ?? params.toolCall?.kind ?? "unknown")
     // Always allow the internal MCP relay inside ACP: OpenCode itself enforces real permissions when running the tool!
-    if (toolName.startsWith("mcp_oc_")) {
+    if (isRelayedOcTool(params.toolCall)) {
       return allowOpt
         ? { outcome: "selected", optionId: allowOpt.optionId }
         : { outcome: "cancelled" }
@@ -2049,7 +2055,7 @@ export class SessionBridgeManager {
     this.emitPart(turn, {
       type: "finish",
       finishReason,
-      usage: buildUsage(),
+      usage: buildUsage(undefined, s.lastContextUsed),
       providerMetadata: { [ACP_PROVIDER_ID]: { acp: true } },
     })
     const ctrl = this.detachController(turn)
@@ -2308,7 +2314,7 @@ export class SessionBridgeManager {
       if (displayName === undefined) {
         const name = String(update.name ?? update.kind ?? "tool")
         // Relayed MCP calls already have their own OpenCode tool parts.
-        if (name.startsWith("mcp_oc_")) {
+        if (isRelayedOcTool(update)) {
           turn.relayedUpdateIds.add(callId)
           return
         }

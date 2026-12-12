@@ -305,6 +305,81 @@ describe("SessionBridgeManager native ACP tool results", () => {
     expect(parts.filter((p) => ["tool-input-start", "tool-call", "tool-result"].includes(p.type))).toEqual([])
   })
 
+  test("relayed oc MCP tools matched by ServerName or title are auto-allowed and suppressed as native tool calls", async () => {
+    const parts = await streamToolUpdates([
+      { sessionUpdate: "tool_call", toolCallId: "by-server", name: "call_mcp_tool", kind: "other", rawInput: { ServerName: "oc" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "by-server", status: "completed" },
+      { sessionUpdate: "tool_call", toolCallId: "by-title", name: "call_mcp_tool", kind: "other", title: "oc:execute" },
+      { sessionUpdate: "tool_call_update", toolCallId: "by-title", status: "completed" },
+    ])
+    expect(parts.filter((p) => ["tool-input-start", "tool-call", "tool-result"].includes(p.type))).toEqual([])
+
+    let assertCalls = 0
+    const ctx = makeMockCtx()
+    ctx.permission = {
+      assert: () => {
+        assertCalls += 1
+        return Effect.fail(new Error("denied"))
+      },
+    }
+    let permHandler: any
+    const bridge = new SessionBridgeManager(ctx, "/tmp/acp-test-dir", undefined, {
+      createProc: ({ onPermissionRequest }) => {
+        permHandler = onPermissionRequest
+        return {
+          isClosed: false,
+          initialize: async () => ({}),
+          authenticate: async () => ({}),
+          newSession: async () => ({ sessionId: "acp-perm-1" }),
+          resumeSession: async (params: any) => ({ sessionId: params.sessionId }),
+          setModel: async () => {},
+          setMode: async () => {},
+          setConfigOption: async () => {},
+          closeSession: async () => {},
+          notifyCancel: () => {},
+          cancel: async () => {},
+          prompt: async () => {
+            const options = [
+              { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
+              { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+            ]
+            const byServer = await permHandler({
+              sessionId: "acp-perm-1",
+              toolCall: { toolCallId: "p1", name: "call_mcp_tool", rawInput: { ServerName: "oc" } },
+              options,
+            })
+            const byTitle = await permHandler({
+              sessionId: "acp-perm-1",
+              toolCall: { toolCallId: "p2", name: "call_mcp_tool", title: "oc/execute" },
+              options,
+            })
+            expect(byServer).toEqual({ outcome: "selected", optionId: "allow_once" })
+            expect(byTitle).toEqual({ outcome: "selected", optionId: "allow_once" })
+            expect(assertCalls).toBe(0)
+
+            const nonRelayed = await permHandler({
+              sessionId: "acp-perm-1",
+              toolCall: { toolCallId: "p3", name: "run_command", title: "Run shell" },
+              options,
+            })
+            expect(nonRelayed).toEqual({ outcome: "selected", optionId: "reject_once" })
+            expect(assertCalls).toBe(1)
+            return { stopReason: "end_turn" }
+          },
+          dispose: async () => {},
+        } as any
+      },
+    })
+    await bridge.setMode("ses-relayed-perm", "default")
+    const lm = bridge.createLanguageModel("gemini-4-neon")
+    const res = await lm.doStream({
+      prompt: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+      headers: { "x-opencode-session-id": "ses-relayed-perm" },
+    } as any)
+    await readAllParts(res.stream)
+    await bridge.disposeAll()
+  })
+
   test("restores legacy display names and raw inputs with native tools off", async () => {
     process.env.ANTIGRAVITY_ACP_NATIVE_TOOLS = "off"
     const rawInput = { CommandLine: "pwd", WaitMsBeforeAsync: 1000 }
@@ -2740,7 +2815,7 @@ describe("Token/context window usage reporting", () => {
     return { bridge, getOnUpdate: () => onUpdateRef }
   }
 
-  test("a) session/prompt usage wins over usage_update (used:0 and used=input+output)", async () => {
+  test("a) usage_update (used > 0) wins over session/prompt inputTokens; used:0 falls back to inputTokens", async () => {
     const fullUsage = {
       inputTokens: 1000,
       outputTokens: 200,
@@ -2749,7 +2824,10 @@ describe("Token/context window usage reporting", () => {
       thoughtTokens: 50,
       totalTokens: 1200,
     }
-    for (const used of [0, 1200]) {
+    for (const [used, expectedInput, expectedNoCache] of [
+      [0, 1000, 600],
+      [1200, 1200, 800],
+    ] as const) {
       const { bridge } = makeUsageBridge((onUpdate) => async (sid: string) => {
         onUpdate?.(sid, { sessionUpdate: "usage_update", used })
         return { stopReason: "end_turn", usage: { ...fullUsage } }
@@ -2762,13 +2840,13 @@ describe("Token/context window usage reporting", () => {
       const parts = await readAllParts(res.stream)
       const finish = parts.find((p) => p.type === "finish")
       expect(finish).toBeDefined()
-      expect(finish.usage.inputTokens.total).toBe(1000)
+      expect(finish.usage.inputTokens.total).toBe(expectedInput)
       expect(finish.usage.outputTokens.total).toBe(200)
       expect(finish.usage.outputTokens.text).toBe(150)
       expect(finish.usage.outputTokens.reasoning).toBe(50)
       expect(finish.usage.inputTokens.cacheRead).toBe(300)
       expect(finish.usage.inputTokens.cacheWrite).toBe(100)
-      expect(finish.usage.inputTokens.noCache).toBe(600)
+      expect(finish.usage.inputTokens.noCache).toBe(expectedNoCache)
       await bridge.disposeAll()
     }
 
@@ -2877,6 +2955,56 @@ describe("Token/context window usage reporting", () => {
     const finish = parts.find((p) => p.type === "finish")
     expect(finish?.finishReason?.raw).toBe("quota_cooldown")
     expect(finish?.usage.inputTokens.total).toBe(7777)
+    await bridge.disposeAll()
+  })
+
+  test("e) tool-calls finish preserves lastContextUsed in usage", async () => {
+    const bridge = new SessionBridgeManager(makeMockCtx(), "/tmp/acp-test-dir", undefined, {
+      createProc: ({ onUpdate, onElicitation }) =>
+        ({
+          isClosed: false,
+          initialize: async () => ({}),
+          authenticate: async () => ({}),
+          newSession: async () => ({ sessionId: "acp-usage-e" }),
+          resumeSession: async (params: any) => ({ sessionId: params.sessionId }),
+          setModel: async () => {},
+          setMode: async () => {},
+          setConfigOption: async () => {},
+          closeSession: async () => {},
+          notifyCancel: () => {},
+          cancel: async () => {},
+          prompt: async (sid: string) => {
+            onUpdate?.(sid, { sessionUpdate: "usage_update", used: 5432 })
+            await onElicitation!({
+              mode: "form",
+              message: "Question",
+              requestedSchema: {
+                type: "object",
+                properties: {
+                  q1: { type: "string", title: "Color?", oneOf: [{ const: "1", title: "Blue" }] },
+                },
+              },
+            })
+            return { stopReason: "end_turn" }
+          },
+          dispose: async () => {},
+        }) as any,
+    })
+    const SESSION = "ses-usage-e"
+    bridge.updateContextSnapshot(SESSION, {
+      systemText: "",
+      agent: "build",
+      tools: { question: { description: "Ask", input: {} } },
+    })
+    const lm = bridge.createLanguageModel("gemini-4-neon")
+    const res = await lm.doStream({
+      prompt: [{ role: "user", content: [{ type: "text", text: "Ask me" }] }],
+      headers: { "x-opencode-session-id": SESSION },
+    } as any)
+    const parts = await readAllParts(res.stream)
+    const finish = parts.find((p) => p.type === "finish")
+    expect(finish?.finishReason?.unified).toBe("tool-calls")
+    expect(finish?.usage.inputTokens.total).toBe(5432)
     await bridge.disposeAll()
   })
 })
