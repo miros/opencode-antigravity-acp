@@ -320,7 +320,6 @@ function buildUsage(
   const rawTotal = asNum(r?.totalTokens) ?? asNum(r?.total_tokens)
   const rawCacheRead = asNum(r?.cachedReadTokens) ?? asNum(r?.cached_read_tokens)
   const rawCacheWrite = asNum(r?.cachedWriteTokens) ?? asNum(r?.cached_write_tokens)
-  const reasoning = asNum(r?.thoughtTokens) ?? asNum(r?.thought_tokens)
   const derivedInputFromTotal =
     rawTotal !== undefined && rawOutput !== undefined
       ? Math.max(0, rawTotal - rawOutput)
@@ -340,13 +339,10 @@ function buildUsage(
     rawCacheWrite !== undefined && inputTotal !== undefined
       ? Math.min(rawCacheWrite, Math.max(0, inputTotal - (cacheRead ?? 0)))
       : rawCacheWrite
-  const outputTotal = rawOutput
   const noCache =
     inputTotal !== undefined
       ? Math.max(0, inputTotal - (cacheRead ?? 0) - (cacheWrite ?? 0))
       : undefined
-  const text =
-    outputTotal !== undefined ? Math.max(0, outputTotal - (reasoning ?? 0)) : undefined
   return {
     inputTokens: {
       total: inputTotal,
@@ -354,10 +350,11 @@ function buildUsage(
       cacheRead,
       cacheWrite,
     },
+    // Omit outputTokens so OpenCode hides its inaccurate tok/s counter for ACP turns.
     outputTokens: {
-      total: outputTotal,
-      text,
-      reasoning,
+      total: undefined,
+      text: undefined,
+      reasoning: undefined,
     },
   }
 }
