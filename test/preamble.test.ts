@@ -504,3 +504,56 @@ test("warm start and reload remain unaffected when preamble is off or file is mi
   process.env.ANTIGRAVITY_ACP_PREAMBLE = "off"
   expect(await runCase()).toEqual([{ id: "agy-1", blocks: [text("hello")] }])
 })
+
+const toolSnapshot = (...names: string[]) => ({
+  systemText: "outer instructions",
+  agent: "default",
+  tools: Object.fromEntries(names.map((name) => [name, { description: name, input: { type: "object" } }])),
+})
+
+async function firstPromptInstructions(toolNames: string[], codeMode = true): Promise<string | undefined> {
+  const { bridge, prompts, send } = mockBridge()
+  try {
+    await bridge.setCodeMode(sessionID, codeMode)
+    bridge.updateContextSnapshot(sessionID, toolSnapshot(...toolNames))
+    await send([user("first")])
+    await send([user("second")])
+    expect(prompts[1].blocks).toEqual([text("second")])
+    const [prompt, instructions] = prompts[0].blocks
+    expect(prompt).toEqual(text("first"))
+    return instructions?.type === "text" ? instructions.text : undefined
+  } finally {
+    await bridge.disposeAll()
+  }
+}
+
+const allTools = ["todowrite", "edit", "write", "shell", "subagent"]
+
+test("Code Mode sends built-in tool instructions without a preamble file", async () => {
+  const instructions = await firstPromptInstructions(allTools)
+  expect(instructions).toStartWith("<harness_instructions>\n")
+  for (const tool of allTools) expect(instructions).toContain(`\`oc\` \`${tool}\``)
+})
+
+test("built-in instructions mention only tools available in the session", async () => {
+  const instructions = await firstPromptInstructions(["shell", "sample"])
+  expect(instructions).toContain("`oc` `shell`")
+  for (const tool of ["todowrite", "edit", "write", "subagent"]) {
+    expect(instructions).not.toContain(`\`oc\` \`${tool}\``)
+  }
+})
+
+test("built-in instructions precede the user preamble", async () => {
+  writeFileSync(preamblePath, "user preamble")
+  const instructions = await firstPromptInstructions(["shell"])
+  expect(instructions).toMatch(/`oc` `shell`[^]*\n\nuser preamble\n<\/harness_instructions>$/)
+})
+
+test("Pure ACP does not send built-in tool instructions", async () => {
+  expect(await firstPromptInstructions(allTools, false)).toBeUndefined()
+})
+
+test("ANTIGRAVITY_ACP_PREAMBLE=off disables built-in tool instructions", async () => {
+  process.env.ANTIGRAVITY_ACP_PREAMBLE = "off"
+  expect(await firstPromptInstructions(allTools)).toBeUndefined()
+})

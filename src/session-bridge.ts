@@ -37,7 +37,7 @@ import {
 } from "./history-sanitizer.js"
 import { McpRelayServer, type McpCallToolResult, type McpToolDescriptor } from "./mcp-relay.js"
 import { mapNativeTool } from "./native-tool-map.js"
-import { readAcpPreamble } from "./preamble.js"
+import { buildToolInstructions, readAcpPreamble } from "./preamble.js"
 import {
   elicitationToQuestions,
   parseQuestionToolAnswers,
@@ -2884,8 +2884,11 @@ export class SessionBridgeManager {
           if (s.pendingPreambleSessionId === acpSessionId) {
             consumedPreambleSessionId = acpSessionId
             s.pendingPreambleSessionId = undefined
-            const preamble = bridge.readPreamble(s.sessionID, s.cwd)
-            if (preamble !== undefined) {
+            const relayedToolNames = s.contextSnapshot?.mcpDescriptors.map((tool) => tool.name) ?? []
+            const preamble = [buildToolInstructions(relayedToolNames), bridge.readPreamble(s.sessionID, s.cwd)]
+              .filter((part) => part !== undefined)
+              .join("\n\n")
+            if (preamble) {
               promptBlocks.push({
                 type: "text",
                 text: `<harness_instructions>\n${preamble}\n</harness_instructions>`,

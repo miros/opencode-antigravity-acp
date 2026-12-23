@@ -778,7 +778,7 @@ export default Plugin.define({
             </div>
             <p id={bridgeHintId} class="agy-hint">
               {codeModeEnabled()
-                ? "Code Mode default: attaches only the single 'oc' Code Mode MCP server (zero prompt injection; switching reconnects with a plain-text handoff of conversation context)."
+                ? "Code Mode default: attaches only the single 'oc' Code Mode MCP server (no tool schemas injected; switching reconnects with a plain-text handoff of conversation context)."
                 : "Pure ACP opt-out: mcpServers [], zero bridged MCPs, 100% native agy acp (switching reconnects with a plain-text handoff of conversation context)."}
             </p>
           </div>
